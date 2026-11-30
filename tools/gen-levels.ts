@@ -62,13 +62,21 @@ function shuffle<T>(items: T[], rng: () => number): T[] {
   return items;
 }
 
-function randomBoard(colors: number, empty: number, rng: () => number): FlavorId[][] {
-  const layers = ALL_FLAVORS.slice(0, colors).flatMap(flavor => [
-    flavor,
-    flavor,
-    flavor,
-    flavor,
-  ]);
+function randomBoard(
+  colors: number,
+  empty: number,
+  rng: () => number,
+  offset = 0,
+): FlavorId[][] {
+  // 从打乱后的口味表里按 offset 轮转取 N 种，
+  // 这样每一关用的口味组合都不同，不会总是前几种。
+  const pool = shuffle([...ALL_FLAVORS], rng);
+  const picked: FlavorId[] = [];
+  for (let i = 0; i < colors; i += 1) {
+    picked.push(pool[(offset + i) % pool.length]);
+  }
+
+  const layers = picked.flatMap(flavor => [flavor, flavor, flavor, flavor]);
   shuffle(layers, rng);
 
   const bowls: FlavorId[][] = [];
@@ -81,9 +89,11 @@ function randomBoard(colors: number, empty: number, rng: () => number): FlavorId
 
 function generateLevel(spec: Spec): Level {
   const rng = mulberry32(20261125 + spec.id * 7919);
+  // offset 让每关的口味组合错开，避免二十关都在用同样的几种
+  const offset = (spec.id * 5) % ALL_FLAVORS.length;
 
   for (let attempt = 0; attempt < ATTEMPTS; attempt += 1) {
-    const bowls = randomBoard(spec.colors, spec.empty, rng);
+    const bowls = randomBoard(spec.colors, spec.empty, rng, offset);
     if (isWin(bowls, CAPACITY) || isStuck(bowls, CAPACITY)) continue;
 
     const solution = findSolution(bowls, CAPACITY, SOLUTION_BUDGET);
