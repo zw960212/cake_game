@@ -188,9 +188,21 @@ export function drawBowl(
     const layerImage = images?.image(`layer.${layers[index]}`);
 
     // 贴图边缘有波浪和投影，直接画会溢出杯壁；这一层单独裁切。
+    // 用圆角矩形裁切而不是直角矩形，避免在杯壁处出现生硬的竖切口。
     ctx.save();
     ctx.beginPath();
-    ctx.rect(bounds.x, rect.y, bounds.w, rect.h);
+    const r = Math.min(theme.radius.layer, bounds.w / 2, h / 2);
+    const bx = bounds.x, by = y, bw = bounds.w, bh = h;
+    ctx.moveTo(bx + r, by);
+    ctx.lineTo(bx + bw - r, by);
+    ctx.quadraticCurveTo(bx + bw, by, bx + bw, by + r);
+    ctx.lineTo(bx + bw, by + bh - r);
+    ctx.quadraticCurveTo(bx + bw, by + bh, bx + bw - r, by + bh);
+    ctx.lineTo(bx + r, by + bh);
+    ctx.quadraticCurveTo(bx, by + bh, bx, by + bh - r);
+    ctx.lineTo(bx, by + r);
+    ctx.quadraticCurveTo(bx, by, bx + r, by);
+    ctx.closePath();
     ctx.clip();
     if (layerImage) {
       ctx.drawImage(layerImage.source, bounds.x, y, bounds.w, h);

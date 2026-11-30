@@ -513,17 +513,29 @@ async function cropLayerBand(input: Uint8Array, coverage = 0.55): Promise<Uint8A
   while (y1 > y0 && rowCoverage[y1] < coverage) y1 -= 1;
   if (y1 <= y0) return cropToContent(input, 0, 200);
 
-  // 横向仍按 bbox，避免把左右圆角裁掉
-  let x0 = w, x1 = -1;
+  // 横向用「稳定覆盖」而不是 bbox：
+  // bbox 会被两端圆角的单点像素撑到最大，导致不同贴图的内容宽度不一致
+  // （实测蓝莓 82%、草莓 100%），进游戏后看起来大小不一。
+  // 这里取纵向稳定达到 40% 覆盖率的行，逐行记录实心像素的左右边界，
+  // 再用这些边界的中位数，得到贴图「真正的主体宽度」。
+  const lefts: number[] = [];
+  const rights: number[] = [];
   for (let y = y0; y <= y1; y += 1) {
+    if (rowCoverage[y] < 0.4) continue;
+    let l = -1, r = -1;
     for (let x = 0; x < w; x += 1) {
-      if (data[(y * w + x) * c + 3] > 60) {
-        if (x < x0) x0 = x;
-        if (x > x1) x1 = x;
-      }
+      if (data[(y * w + x) * c + 3] > 200) { l = x; break; }
     }
+    for (let x = w - 1; x >= 0; x -= 1) {
+      if (data[(y * w + x) * c + 3] > 200) { r = x; break; }
+    }
+    if (l >= 0 && r > l) { lefts.push(l); rights.push(r); }
   }
-  if (x1 < 0) return cropToContent(input, 0, 200);
+  if (lefts.length === 0) return cropToContent(input, 0, 200);
+
+  const x0 = median(lefts);
+  const x1 = median(rights);
+  if (x1 <= x0) return cropToContent(input, 0, 200);
 
   return sharp(input)
     .extract({ left: x0, top: y0, width: x1 - x0 + 1, height: y1 - y0 + 1 })
