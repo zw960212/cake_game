@@ -61,6 +61,22 @@
         "type": "folder"
       },
       {
+        "value": "temp_photo",
+        "type": "folder"
+      },
+      {
+        "value": "art_src",
+        "type": "folder"
+      },
+      {
+        "value": ".git",
+        "type": "folder"
+      },
+      {
+        "value": ".claude",
+        "type": "folder"
+      },
+      {
         "value": "package.json",
         "type": "file"
       },
