@@ -388,14 +388,17 @@ async function fillInteriorHoles(input: Uint8Array): Promise<{ buffer: Uint8Arra
   return { buffer: await writePixels(p), filled };
 }
 
-/** 按 alpha 裁掉四周空白 */
-async function cropToContent(input: Uint8Array, pad = 4): Promise<Uint8Array> {
+/** 按 alpha 裁掉四周空白
+ *  minAlpha：判定"有内容"的阈值。层块边缘有半透明过渡带，
+ *  阈值太低会把那圈羽化也算成内容，进游戏就变成视觉上的层间隙。
+ */
+async function cropToContent(input: Uint8Array, pad = 4, minAlpha = 10): Promise<Uint8Array> {
   const p = await readPixels(input);
   const { data, width: w, height: h, channels: c } = p;
   let x0 = w, y0 = h, x1 = -1, y1 = -1;
   for (let y = 0; y < h; y += 1) {
     for (let x = 0; x < w; x += 1) {
-      if (data[(y * w + x) * c + 3] > 10) {
+      if (data[(y * w + x) * c + 3] > minAlpha) {
         if (x < x0) x0 = x;
         if (x > x1) x1 = x;
         if (y < y0) y0 = y;
@@ -409,6 +412,49 @@ async function cropToContent(input: Uint8Array, pad = 4): Promise<Uint8Array> {
   const width = Math.min(w - left, x1 - x0 + 1 + pad * 2);
   const height = Math.min(h - top, y1 - y0 + 1 + pad * 2);
   return sharp(input).extract({ left, top, width, height }).png().toBuffer();
+}
+
+/**
+ * 层块专用裁切。
+ * 层块的上下边缘是波浪形，用 bbox 裁切会保留整个波峰/波谷振幅，
+ * 平铺时波浪凹处就露出缝隙。这里只保留「实心像素占比超过阈值」的行，
+ * 波峰尖角让 clip 收掉，换取四层严丝合缝。
+ */
+async function cropLayerBand(input: Uint8Array, coverage = 0.55): Promise<Uint8Array> {
+  const p = await readPixels(input);
+  const { data, width: w, height: h, channels: c } = p;
+
+  const rowCoverage: number[] = [];
+  for (let y = 0; y < h; y += 1) {
+    let solid = 0;
+    for (let x = 0; x < w; x += 1) {
+      if (data[(y * w + x) * c + 3] > 200) solid += 1;
+    }
+    rowCoverage.push(solid / w);
+  }
+
+  let y0 = 0;
+  while (y0 < h && rowCoverage[y0] < coverage) y0 += 1;
+  let y1 = h - 1;
+  while (y1 > y0 && rowCoverage[y1] < coverage) y1 -= 1;
+  if (y1 <= y0) return cropToContent(input, 0, 200);
+
+  // 横向仍按 bbox，避免把左右圆角裁掉
+  let x0 = w, x1 = -1;
+  for (let y = y0; y <= y1; y += 1) {
+    for (let x = 0; x < w; x += 1) {
+      if (data[(y * w + x) * c + 3] > 60) {
+        if (x < x0) x0 = x;
+        if (x > x1) x1 = x;
+      }
+    }
+  }
+  if (x1 < 0) return cropToContent(input, 0, 200);
+
+  return sharp(input)
+    .extract({ left: x0, top: y0, width: x1 - x0 + 1, height: y1 - y0 + 1 })
+    .png()
+    .toBuffer();
 }
 
 /** 等比缩放并居中放进目标画布 */
@@ -510,9 +556,19 @@ async function main(): Promise<void> {
     const cropped = key === 'bg'
       ? buffer
       : key.startsWith('layer.')
-        ? await cropToContent(buffer, 0)
+        ? await cropLayerBand(buffer)
         : await cropToContent(buffer);
-    const placed = await placeOnCanvas(cropped, target.w * SCALE, target.h * SCALE);
+
+    // 层块直接铺满目标画布：
+    // 保留等比会留下上下透明边（实测内容只占 78%），进游戏后这圈空白
+    // 叠加层间隙会显得"两块蛋糕隔得很宽"。层块是纯装饰贴图，拉伸到满高
+    // 不会失真到可察觉，但能让 4 层严丝合缝地堆起来。
+    const placed = key.startsWith('layer.')
+      ? await sharp(cropped)
+        .resize(target.w * SCALE, target.h * SCALE, { fit: 'fill', kernel: 'lanczos3' })
+        .png()
+        .toBuffer()
+      : await placeOnCanvas(cropped, target.w * SCALE, target.h * SCALE);
     const final = key === 'bg'
       ? placed
       : await sharp(placed).png({ compressionLevel: 9, palette: false }).toBuffer();

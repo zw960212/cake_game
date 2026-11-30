@@ -4,8 +4,12 @@ import type { ImageLookup } from '../assets';
 import { fillRoundRect, strokeRoundRect } from '../draw';
 import { FLAVORS, theme } from '../theme';
 
-/** 层与层之间的间隙（设计像素）。太大会显得松散，太小会糊成一块。 */
-export const LAYER_GAP = 1.5;
+/**
+ * 层与层之间的间隙（设计像素）。
+ * 层块贴图自带浅色夹心条纹，额外留缝会让「两块蛋糕隔得很宽」，
+ * 所以取 0 让四层严丝合缝；需要肉眼分辨层次时靠贴图本身的明暗差。
+ */
+export const LAYER_GAP = 0;
 
 export interface BowlMetrics {
   pad: number;
