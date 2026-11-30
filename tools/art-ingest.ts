@@ -415,6 +415,80 @@ async function cropToContent(input: Uint8Array, pad = 4, minAlpha = 10): Promise
 }
 
 /**
+ * 背景去水印。
+ * 背景是有颜色的渐变，靠"低饱和度灰"检测会漏判。
+ * 改成：右下角按行取中位数亮度当基准，找明显更暗的区域，
+ * 再用该区域正上方同样大小的内容覆盖（渐变背景垂直平移几乎看不出）。
+ */
+async function cleanBackgroundWatermark(input: Uint8Array): Promise<{ buffer: Uint8Array; cleaned: boolean }> {
+  const p = await readPixels(input);
+  const { data, width: w, height: h, channels: c } = p;
+
+  const x0 = Math.floor(w * 0.6);
+  const y0 = Math.floor(h * 0.85);
+  let minX = w, minY = h, maxX = -1, maxY = -1;
+  let hits = 0;
+
+  for (let y = y0; y < h; y += 1) {
+    const row: number[] = [];
+    for (let x = x0; x < w; x += 1) {
+      const o = (y * w + x) * c;
+      row.push((data[o] + data[o + 1] + data[o + 2]) / 3);
+    }
+    const sorted = [...row].sort((a, b) => a - b);
+    const med = sorted[sorted.length >> 1];
+    for (let i = 0; i < row.length; i += 1) {
+      if (row[i] < med - 12) {
+        hits += 1;
+        const x = x0 + i;
+        if (x < minX) minX = x;
+        if (x > maxX) maxX = x;
+        if (y < minY) minY = y;
+        if (y > maxY) maxY = y;
+      }
+    }
+  }
+
+  const boxArea = (maxX - minX + 1) * (maxY - minY + 1);
+  if (hits < 200 || boxArea <= 0 || boxArea > w * h * 0.05) {
+    return { buffer: input, cleaned: false };
+  }
+
+  const pad = 20;
+  const bx0 = Math.max(0, minX - pad);
+  const by0 = Math.max(0, minY - pad);
+  const bx1 = Math.min(w - 1, maxX + pad);
+  const by1 = Math.min(h - 1, maxY + pad);
+  const bw = bx1 - bx0 + 1;
+  const bh = by1 - by0 + 1;
+
+  const sy0 = by0 - bh - 10;
+  if (sy0 < 0) return { buffer: input, cleaned: false };
+
+  const patch = await sharp(input).extract({ left: bx0, top: sy0, width: bw, height: bh }).toBuffer();
+  const fade = Math.max(8, Math.round(Math.min(bw, bh) / 4));
+  const mask = Buffer.from(
+    `<svg width="${bw}" height="${bh}" xmlns="http://www.w3.org/2000/svg">`
+    + '<defs>'
+    + '<linearGradient id="v" x1="0" y1="0" x2="0" y2="1">'
+    + '<stop offset="0" stop-color="white" stop-opacity="0"/>'
+    + `<stop offset="${(fade / bh).toFixed(3)}" stop-color="white" stop-opacity="1"/>`
+    + '</linearGradient>'
+    + '<linearGradient id="hg" x1="0" y1="0" x2="1" y2="0">'
+    + '<stop offset="0" stop-color="white" stop-opacity="0"/>'
+    + `<stop offset="${(fade / bw).toFixed(3)}" stop-color="white" stop-opacity="1"/>`
+    + '</linearGradient>'
+    + '</defs>'
+    + `<rect width="${bw}" height="${bh}" fill="url(#v)"/>`
+    + `<rect width="${bw}" height="${bh}" fill="url(#hg)"/>`
+    + '</svg>',
+  );
+  const faded = await sharp(patch).composite([{ input: mask, blend: 'dest-in' }]).png().toBuffer();
+  const out = await sharp(input).composite([{ input: faded, left: bx0, top: by0 }]).png().toBuffer();
+  return { buffer: out, cleaned: true };
+}
+
+/**
  * 层块专用裁切。
  * 层块的上下边缘是波浪形，用 bbox 裁切会保留整个波峰/波谷振幅，
  * 平铺时波浪凹处就露出缝隙。这里只保留「实心像素占比超过阈值」的行，
@@ -520,11 +594,13 @@ async function main(): Promise<void> {
     let profile: Array<[number, number]> | undefined;
 
     if (key === 'bg') {
-      // 背景不擦水印、不去背景，直接缩放到目标尺寸。
+      // 背景先去水印，再缩放到目标尺寸。
       // 背景没有透明需求，用 JPEG 压缩，体积能小一个数量级。
-      buffer = await sharp(original)
+      const cleaned = await cleanBackgroundWatermark(original);
+      if (cleaned.cleaned) console.log('    ↳ bg 已去除右下角水印');
+      buffer = await sharp(cleaned.buffer)
         .resize(target.w * SCALE, target.h * SCALE, { fit: 'cover' })
-        .jpeg({ quality: 82, mozjpeg: true })
+        .jpeg({ quality: 78, mozjpeg: true })
         .toBuffer();
     } else {
       const wm = await eraseWatermark(buffer);
