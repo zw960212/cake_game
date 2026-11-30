@@ -153,6 +153,12 @@
       "height": 47
     },
     {
+      "key": "layer.peach",
+      "src": "assets/images/layer_peach.png",
+      "width": 114,
+      "height": 47
+    },
+    {
       "key": "layer.strawberry",
       "src": "assets/images/layer_strawberry.png",
       "width": 114,
